@@ -46,6 +46,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -61,10 +62,15 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class MainActivity extends Activity {
 
@@ -102,6 +108,7 @@ public class MainActivity extends Activity {
     private Client client;
     private Chrome chrome;
     private TextView tabCount;
+    private boolean stripXrwFallback = true;
     private ScrollView home;
     private LinearLayout errorView;
     private TextView errorText;
@@ -920,6 +927,7 @@ public class MainActivity extends Activity {
         try {
             if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
                 androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, java.util.Collections.emptySet());
+                stripXrwFallback = false; // the modern allow-list already removes the header
             }
         } catch (Throwable ignored) {
         }
@@ -1169,6 +1177,21 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ web clients
 
     private class Client extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            try {
+                if (!stripXrwFallback) return null;
+                if (request == null || !request.isForMainFrame()) return null;
+                if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
+                Uri u = request.getUrl();
+                String sc = u == null ? null : u.getScheme();
+                if (sc == null || !(sc.equals("http") || sc.equals("https"))) return null;
+                return refetchWithoutXrw(request);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
         private boolean check(String url) {
             if (config.isAllowed(url)) return false;
             onBlocked(url);
@@ -1236,6 +1259,85 @@ public class MainActivity extends Activity {
         errorText.setText("לא ניתן לטעון את הדף.\nבדוק את החיבור לאינטרנט.");
         errorView.setVisibility(View.VISIBLE);
         progress.setVisibility(View.GONE);
+    }
+
+    /**
+     * Re-fetches a main-page HTML document ourselves, WITHOUT the X-Requested-With header that Android
+     * WebView adds (some sites' anti-bot shields block that header). Used only when the WebView is too old
+     * to drop the header itself. Returns null to let the WebView load normally (non-HTML, errors, etc.).
+     */
+    private WebResourceResponse refetchWithoutXrw(WebResourceRequest request) {
+        String urlStr = request.getUrl().toString();
+        CookieManager cm = CookieManager.getInstance();
+        String ua = prefs.getBoolean("desktop", config.desktop) ? DESKTOP_UA : mobileUa;
+        try {
+            for (int hop = 0; hop < 10; hop++) {
+                HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(30000);
+                Map<String, String> hdrs = request.getRequestHeaders();
+                boolean hasUa = false;
+                if (hdrs != null) {
+                    for (Map.Entry<String, String> e : hdrs.entrySet()) {
+                        String k = e.getKey();
+                        if (k == null) continue;
+                        if (k.equalsIgnoreCase("X-Requested-With") || k.equalsIgnoreCase("Cookie")
+                                || k.equalsIgnoreCase("Host") || k.equalsIgnoreCase("Accept-Encoding")) continue;
+                        if (k.equalsIgnoreCase("User-Agent")) hasUa = true;
+                        try { c.setRequestProperty(k, e.getValue()); } catch (Exception ignored) { }
+                    }
+                }
+                if (!hasUa && ua != null) c.setRequestProperty("User-Agent", ua);
+                String cookie = cm.getCookie(urlStr);
+                if (cookie != null && !cookie.isEmpty()) c.setRequestProperty("Cookie", cookie);
+                c.connect();
+                int code = c.getResponseCode();
+                Map<String, List<String>> resp = c.getHeaderFields();
+                if (resp != null) {
+                    for (Map.Entry<String, List<String>> e : resp.entrySet()) {
+                        if (e.getKey() != null && e.getKey().equalsIgnoreCase("Set-Cookie") && e.getValue() != null) {
+                            for (String v : e.getValue()) cm.setCookie(urlStr, v);
+                        }
+                    }
+                }
+                if (code >= 300 && code < 400) {
+                    String loc = c.getHeaderField("Location");
+                    c.disconnect();
+                    if (loc == null) return null;
+                    urlStr = new URL(new URL(urlStr), loc).toString();
+                    continue;
+                }
+                String ct = c.getContentType();
+                if (ct == null || !ct.toLowerCase().contains("text/html")) { c.disconnect(); return null; }
+                InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+                if (in == null) { c.disconnect(); return null; }
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                in.close();
+                c.disconnect();
+                cm.flush();
+                String charset = "utf-8";
+                int ci = ct.toLowerCase().indexOf("charset=");
+                if (ci >= 0) {
+                    charset = ct.substring(ci + 8).trim();
+                    int sp = charset.indexOf(';');
+                    if (sp >= 0) charset = charset.substring(0, sp).trim();
+                    if (charset.isEmpty()) charset = "utf-8";
+                }
+                WebResourceResponse r = new WebResourceResponse("text/html", charset, new ByteArrayInputStream(bos.toByteArray()));
+                try { r.setStatusCodeAndReasonPhrase(code, code == 200 ? "OK" : "Status"); } catch (Exception ignored) { }
+                Map<String, String> rh = new HashMap<>();
+                rh.put("Content-Type", ct);
+                r.setResponseHeaders(rh);
+                return r;
+            }
+        } catch (Throwable t) {
+            return null;
+        }
+        return null;
     }
 
     private class Chrome extends WebChromeClient {
