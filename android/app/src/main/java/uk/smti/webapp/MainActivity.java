@@ -163,7 +163,10 @@ public class MainActivity extends Activity {
         String scheme = data.getScheme();
         if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) return false;
         if (config.isAllowed(url)) {
-            open(url);
+            // A link opened from another app: open it in a NEW tab, unless the only tab is still empty.
+            boolean onlyBlank = tabs.size() == 1 && (web.getUrl() == null || web.getUrl().isEmpty() || web.getUrl().equals("about:blank")) && !isHomeShown();
+            if (tabs.isEmpty() || onlyBlank || isHomeShown()) open(url);
+            else newTab(url);
         } else {
             showHomeSafe();
             onBlocked(url);
@@ -780,65 +783,77 @@ public class MainActivity extends Activity {
     private void showHome() {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(16), dp(20), dp(16), dp(24));
+        list.setPadding(dp(14), dp(22), dp(14), dp(24));
 
         TextView title = new TextView(this);
         title.setText(getString(R.string.app_name));
-        title.setTextSize(26);
+        title.setTextSize(27);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(color(R.color.bar_text));
         title.setGravity(Gravity.CENTER);
-        title.setPadding(0, dp(4), 0, dp(18));
+        title.setPadding(0, dp(4), 0, dp(2));
         list.addView(title);
+        TextView sub = new TextView(this);
+        sub.setText(config.sites.size() + " אתרים");
+        sub.setTextSize(13);
+        sub.setTextColor(color(R.color.bar_muted));
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, 0, 0, dp(18));
+        list.addView(sub);
 
         if (config.sites.isEmpty()) {
             TextView empty = new TextView(this);
             empty.setText(config.hasPin() ? "אין אתרים ברשימה. אפשר להוסיף בתפריט ← הגדרות." : "אין אתרים ברשימה.");
             empty.setTextColor(color(R.color.bar_muted));
             empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, dp(40), 0, 0);
             list.addView(empty);
         }
 
+        int cols = Math.max(2, Math.min(4, getResources().getDisplayMetrics().widthPixels / dp(165)));
+        android.widget.GridLayout grid = new android.widget.GridLayout(this);
+        grid.setColumnCount(cols);
         for (Config.Site site : config.sites) {
-            LinearLayout card = new LinearLayout(this);
-            card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setPadding(dp(14), dp(14), dp(14), dp(14));
-            GradientDrawable bg = rounded(color(R.color.bar), dp(16));
-            bg.setStroke(dp(1), color(R.color.bar_line));
-            card.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000), bg, null));
-            card.setClickable(true);
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER);
+            tile.setPadding(dp(10), dp(18), dp(10), dp(16));
+            GradientDrawable bg = rounded(color(R.color.bar), dp(20));
+            bg.setStroke(Math.max(1, dp(1) / 2), color(R.color.bar_line));
+            tile.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1F1F5FAD), bg, null));
+            tile.setClickable(true);
+            tile.setElevation(dp(2));
 
-            card.addView(siteIconView(site), new LinearLayout.LayoutParams(dp(44), dp(44)));
-
-            LinearLayout txt = new LinearLayout(this);
-            txt.setOrientation(LinearLayout.VERTICAL);
-            txt.setPadding(dp(14), 0, dp(14), 0);
+            tile.addView(siteIconView(site), new LinearLayout.LayoutParams(dp(56), dp(56)));
             TextView name = new TextView(this);
             name.setText(site.title);
-            name.setTextSize(17);
+            name.setTextSize(14.5f);
             name.setTypeface(Typeface.DEFAULT_BOLD);
             name.setTextColor(color(R.color.bar_text));
-            txt.addView(name);
-            TextView host = new TextView(this);
-            host.setText(Config.hostOf(site.url));
-            host.setTextColor(color(R.color.bar_muted));
-            host.setTextDirection(View.TEXT_DIRECTION_LTR);
-            txt.addView(host);
-            card.addView(txt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            name.setGravity(Gravity.CENTER);
+            name.setMaxLines(2);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            np.topMargin = dp(10);
+            tile.addView(name, np);
 
             final String url = site.url;
-            card.setOnClickListener(v -> open(url));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = dp(10);
-            list.addView(card, lp);
+            tile.setOnClickListener(v -> open(url));
+            android.widget.GridLayout.LayoutParams glp = new android.widget.GridLayout.LayoutParams();
+            glp.width = 0;
+            glp.columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f);
+            glp.setMargins(dp(5), dp(5), dp(5), dp(5));
+            tile.setLayoutParams(glp);
+            grid.addView(tile);
         }
+        list.addView(grid);
 
         TextView ver = new TextView(this);
         ver.setText("גרסה " + versionName());
         ver.setTextColor(color(R.color.bar_muted));
         ver.setTextSize(12);
         ver.setGravity(Gravity.CENTER);
-        ver.setPadding(0, dp(24), 0, 0);
+        ver.setPadding(0, dp(26), 0, 0);
         list.addView(ver);
 
         home.removeAllViews();
@@ -897,8 +912,17 @@ public class MainActivity extends Activity {
         s.setSupportMultipleWindows(true);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         s.setUserAgentString(prefs.getBoolean("desktop", config.desktop) ? DESKTOP_UA : mobileUa);
+        try { s.setOffscreenPreRaster(true); } catch (Exception ignored) { } // smoother tab switching
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
+        // Stop sending the X-Requested-With header: some sites' anti-bot shields treat it as an API
+        // client and block the page ("browser verification required"). Empty allow-list = never sent.
+        try {
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                androidx.webkit.WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, java.util.Collections.emptySet());
+            }
+        } catch (Throwable ignored) {
+        }
         w.addJavascriptInterface(new Bridge(), "SmtApp");
         w.setWebViewClient(client);
         w.setWebChromeClient(chrome);

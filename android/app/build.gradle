@@ -59,3 +59,9 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // Lets us stop the WebView sending the X-Requested-With header, which some sites' anti-bot
+    // shields treat as an API client and then block (e.g. the forum's "browser verification").
+    implementation 'androidx.webkit:webkit:1.8.0'
+}
