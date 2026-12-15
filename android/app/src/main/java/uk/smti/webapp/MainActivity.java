@@ -455,6 +455,7 @@ public class MainActivity extends Activity {
         client = new Client();
         chrome = new Chrome();
         mobileUa = new WebView(this).getSettings().getUserAgentString().replace("; wv)", ")");
+        installServiceWorkerXrwStrip();
         web = createTab();
         tabs.add(web);
 
@@ -1338,6 +1339,51 @@ public class MainActivity extends Activity {
             return null;
         }
         return null;
+    }
+
+    /**
+     * NodeBB (and other PWAs) register a Service Worker that takes over navigations after the first
+     * load. Those requests go through the Service Worker's own network client — NOT the WebViewClient
+     * — so the X-Requested-With strip in {@link Client#shouldInterceptRequest} never sees them, and the
+     * anti-bot shield blocks the reload. Mirror the strip for Service Worker HTML navigations here.
+     * Registered once; the Service Worker controller is process-global.
+     */
+    private void installServiceWorkerXrwStrip() {
+        try {
+            // Modern WebView: tell the Service Worker network stack to drop the header outright.
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                try {
+                    androidx.webkit.ServiceWorkerWebSettingsCompat set =
+                            androidx.webkit.ServiceWorkerControllerCompat.getInstance().getServiceWorkerWebSettings();
+                    set.setRequestedWithHeaderOriginAllowList(java.util.Collections.<String>emptySet());
+                } catch (Throwable ignored) { }
+                return; // the allow-list covers both the page and its Service Worker
+            }
+            // Older WebView: re-fetch HTML navigations without the header, same as the main-frame path.
+            if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.SERVICE_WORKER_BASIC_USAGE)
+                    || !androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) {
+                return;
+            }
+            androidx.webkit.ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
+                    new androidx.webkit.ServiceWorkerClientCompat() {
+                        @Override
+                        public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                            try {
+                                if (!stripXrwFallback || request == null) return null;
+                                if (!"GET".equalsIgnoreCase(request.getMethod())) return null;
+                                Uri u = request.getUrl();
+                                String sc = u == null ? null : u.getScheme();
+                                if (sc == null || !(sc.equals("http") || sc.equals("https"))) return null;
+                                Map<String, String> h = request.getRequestHeaders();
+                                String accept = h == null ? null : (h.containsKey("Accept") ? h.get("Accept") : h.get("accept"));
+                                if (accept == null || !accept.toLowerCase().contains("text/html")) return null;
+                                return refetchWithoutXrw(request);
+                            } catch (Throwable t) {
+                                return null;
+                            }
+                        }
+                    });
+        } catch (Throwable ignored) { }
     }
 
     private class Chrome extends WebChromeClient {
