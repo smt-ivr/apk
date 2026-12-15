@@ -5,7 +5,9 @@ import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -109,6 +111,13 @@ public class SettingsActivity extends Activity {
         upd.setText("בדיקת עדכון");
         upd.setOnClickListener(v -> Updater.check(this, true));
         col.addView(upd, full());
+
+        col.addView(heading("דפדפן ברירת מחדל"));
+        col.addView(note("כדי שקישורים מאפליקציות אחרות (וואטסאפ, ג׳ימייל וכו׳) ייפתחו כאן, הגדירו את האפליקציה כדפדפן ברירת המחדל."));
+        Button defBrowser = new Button(this);
+        defBrowser.setText(isDefaultBrowser() ? "זהו דפדפן ברירת המחדל ✓ (שינוי)" : "הגדרה כדפדפן ברירת מחדל");
+        defBrowser.setOnClickListener(v -> requestDefaultBrowser());
+        col.addView(defBrowser, full());
 
         col.addView(heading("פרטיות"));
         Button clear = new Button(this);
@@ -298,6 +307,40 @@ public class SettingsActivity extends Activity {
             if (pendingPreview != null) showIconPreview(pendingPreview, pendingIcon[0]);
         } catch (Exception e) {
             toast("לא ניתן לטעון את התמונה");
+        }
+    }
+
+    private boolean isDefaultBrowser() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.app.role.RoleManager rm = (android.app.role.RoleManager) getSystemService(ROLE_SERVICE);
+                return rm != null && rm.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER);
+            }
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("http://example.com"));
+            android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            return ri != null && getPackageName().equals(ri.activityInfo.packageName);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void requestDefaultBrowser() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.app.role.RoleManager rm = (android.app.role.RoleManager) getSystemService(ROLE_SERVICE);
+                if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER)) {
+                    if (rm.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER)) {
+                        // already default: send to settings so they can change it
+                        startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+                    } else {
+                        startActivityForResult(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_BROWSER), 31);
+                    }
+                    return;
+                }
+            }
+            startActivity(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+        } catch (Exception e) {
+            try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) { }
         }
     }
 
