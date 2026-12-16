@@ -61,6 +61,7 @@ public class SettingsActivity extends Activity {
         String ver;
         try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { ver = "?"; }
         col.addView(note("גרסה " + ver));
+        col.addView(note(engineDiagnostics()));
 
         col.addView(heading("אתרים"));
         col.addView(note("כל אתר מופיע כלחצן במסך הבית. גם תתי-האתרים שלו מותרים."));
@@ -417,6 +418,26 @@ public class SettingsActivity extends Activity {
         t.setTextColor(Color.parseColor("#6B7686"));
         t.setPadding(0, 0, 0, dp(8));
         return t;
+    }
+
+    /** Diagnostics: the browser-engine version and which X-Requested-With strip method is active. */
+    private String engineDiagnostics() {
+        StringBuilder sb = new StringBuilder("מנוע: ");
+        try {
+            android.content.pm.PackageInfo wv = android.webkit.WebView.getCurrentWebViewPackage();
+            sb.append(wv != null ? ("Chrome " + wv.versionName) : "?");
+        } catch (Throwable t) {
+            sb.append("?");
+        }
+        boolean allow;
+        try {
+            allow = androidx.webkit.WebViewFeature.isFeatureSupported(
+                    androidx.webkit.WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST);
+        } catch (Throwable t) {
+            allow = false;
+        }
+        sb.append(" · הסרת כותרת: ").append(allow ? "מקורית" : "מעקף");
+        return sb.toString();
     }
 
     private EditText pinField(String hint) {
