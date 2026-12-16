@@ -89,6 +89,12 @@ public class MainActivity extends Activity {
     // Force a desktop-width viewport so responsive sites render their desktop layout, not just the UA.
     private static final String DESKTOP_VIEWPORT_JS =
             "(function(){var v=document.querySelector('meta[name=viewport]');if(!v){v=document.createElement('meta');v.name='viewport';(document.head||document.documentElement).appendChild(v);}v.setAttribute('content','width=1024');})()";
+    // Forum only: unregister the Service Worker so every navigation (the challenge, the verify, and the
+    // reload after it) goes through one network channel with one cookie store. On WebViews that cannot
+    // drop the X-Requested-With header natively, a Service Worker splits cookie handling and the
+    // verification cookie is lost on reload — so the shield keeps re-challenging after a successful verify.
+    private static final String KILL_SW_JS =
+            "(function(){try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){try{r.unregister();}catch(e){}});}).catch(function(){});}if(window.caches&&caches.keys){caches.keys().then(function(ks){ks.forEach(function(k){try{caches.delete(k);}catch(e){}});}).catch(function(){});}}catch(e){}})()";
     private static final String EXTRA_TAG = "notif_tag";
 
     private Config config;
@@ -1222,12 +1228,14 @@ public class MainActivity extends Activity {
             }
             if (view == web) progress.setVisibility(View.VISIBLE);
             view.evaluateJavascript(bridgeJs, null);
+            if (stripXrwFallback && isShieldHost(Uri.parse(url))) view.evaluateJavascript(KILL_SW_JS, null);
             if (view == web) updateBar();
         }
 
         @Override
         public void onPageFinished(WebView view, String url) {
             view.evaluateJavascript(bridgeJs, null);
+            if (stripXrwFallback && isShieldHost(Uri.parse(url))) view.evaluateJavascript(KILL_SW_JS, null);
             if (isDesktop()) view.evaluateJavascript(DESKTOP_VIEWPORT_JS, null);
             if (view == web) {
                 progress.setVisibility(View.GONE);
