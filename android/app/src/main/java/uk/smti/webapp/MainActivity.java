@@ -1187,6 +1187,7 @@ public class MainActivity extends Activity {
                 Uri u = request.getUrl();
                 String sc = u == null ? null : u.getScheme();
                 if (sc == null || !(sc.equals("http") || sc.equals("https"))) return null;
+                if (!isShieldHost(u)) return null; // only the forum; never touch normal sites
                 return refetchWithoutXrw(request);
             } catch (Throwable t) {
                 return null;
@@ -1267,6 +1268,19 @@ public class MainActivity extends Activity {
      * WebView adds (some sites' anti-bot shields block that header). Used only when the WebView is too old
      * to drop the header itself. Returns null to let the WebView load normally (non-HTML, errors, etc.).
      */
+    /**
+     * The anti-bot shield that needs the X-Requested-With workaround lives only on the forum.
+     * Everything else must load through the WebView untouched, so this keeps the re-fetch scoped
+     * and never interferes with normal sites (which was breaking ordinary pages).
+     */
+    private static boolean isShieldHost(Uri u) {
+        if (u == null) return false;
+        String host = u.getHost();
+        if (host == null) return false;
+        host = host.toLowerCase();
+        return host.equals("freeivr.co.il") || host.endsWith(".freeivr.co.il");
+    }
+
     private WebResourceResponse refetchWithoutXrw(WebResourceRequest request) {
         String urlStr = request.getUrl().toString();
         CookieManager cm = CookieManager.getInstance();
@@ -1374,6 +1388,7 @@ public class MainActivity extends Activity {
                                 Uri u = request.getUrl();
                                 String sc = u == null ? null : u.getScheme();
                                 if (sc == null || !(sc.equals("http") || sc.equals("https"))) return null;
+                                if (!isShieldHost(u)) return null; // only the forum; never touch normal sites
                                 Map<String, String> h = request.getRequestHeaders();
                                 String accept = h == null ? null : (h.containsKey("Accept") ? h.get("Accept") : h.get("accept"));
                                 if (accept == null || !accept.toLowerCase().contains("text/html")) return null;
