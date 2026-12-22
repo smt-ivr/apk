@@ -1294,6 +1294,7 @@ public class MainActivity extends Activity {
         CookieManager cm = CookieManager.getInstance();
         String ua = prefs.getBoolean("desktop", config.desktop) ? DESKTOP_UA : mobileUa;
         try {
+            cm.flush(); // commit the WebView's own pending cookies so we read the freshest state
             for (int hop = 0; hop < 10; hop++) {
                 HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
                 c.setInstanceFollowRedirects(false);
@@ -1318,11 +1319,16 @@ public class MainActivity extends Activity {
                 int code = c.getResponseCode();
                 Map<String, List<String>> resp = c.getHeaderFields();
                 if (resp != null) {
+                    boolean gotCookie = false;
                     for (Map.Entry<String, List<String>> e : resp.entrySet()) {
                         if (e.getKey() != null && e.getKey().equalsIgnoreCase("Set-Cookie") && e.getValue() != null) {
                             for (String v : e.getValue()) cm.setCookie(urlStr, v);
+                            gotCookie = true;
                         }
                     }
+                    // Commit every hop's cookies immediately (session/shield cookies are often set on a 302),
+                    // so the WebView's own requests (e.g. ajaxify XHR for "unread") see them and don't bounce to /login.
+                    if (gotCookie) cm.flush();
                 }
                 if (code >= 300 && code < 400) {
                     String loc = c.getHeaderField("Location");
